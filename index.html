@@ -3,76 +3,143 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Scaled Sketch Grid</title>
+  <title>Photo Rectifier</title>
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <main class="app">
-    <aside class="panel">
-      <h1>Scaled Sketch</h1>
+  <main class="layout">
+    <section class="panel">
+      <h1>Photo Rectifier</h1>
+      <p class="lede">Upload a photo, pick control points, and rectify in-browser with vanilla JS.</p>
 
-      <section class="control-group">
-        <h2>Grid</h2>
-        <label>
-          Grid step
-          <div class="inline">
-            <input id="grid-step-value" type="number" min="0.01" step="0.01" value="1" />
-            <select id="grid-step-unit">
-              <option value="in">inch</option>
-              <option value="ft">feet</option>
-              <option value="cm">cm</option>
-              <option value="m" selected>m</option>
+      <label class="field">
+        <span>Upload photo</span>
+        <input id="file-input" type="file" accept="image/*" />
+      </label>
+
+      <label class="field">
+        <span>Mode</span>
+        <select id="mode-select">
+          <option value="4pt">4-point perspective</option>
+          <option value="9pt" selected>MATLAB 9-point control</option>
+        </select>
+      </label>
+
+      <section id="four-point-config" class="field-group">
+        <h2>4-point Output Size</h2>
+        <label class="field checkbox-line">
+          <input id="auto-fit-4pt" type="checkbox" />
+          <span>Auto-fit output to viewport (geometry unchanged)</span>
+        </label>
+        <div class="row">
+          <label class="field">
+            <span>Width (px)</span>
+            <input id="out-width" type="number" min="100" max="4000" step="1" value="1200" />
+          </label>
+          <label class="field">
+            <span>Height (px)</span>
+            <input id="out-height" type="number" min="100" max="4000" step="1" value="800" />
+          </label>
+        </div>
+      </section>
+
+      <section id="nine-point-config" class="field-group">
+        <h2>Reference Target Inputs</h2>
+        <div class="row">
+          <label class="field">
+            <span>Reference size (in)</span>
+            <select id="ref-size">
+              <option value="8">8</option>
+              <option value="24" selected>24</option>
             </select>
-          </div>
-        </label>
-
-        <label>
-          Grid spacing (px)
-          <input id="grid-spacing" type="number" min="8" max="120" step="1" value="30" />
-        </label>
-      </section>
-
-      <section class="control-group">
-        <h2>Snapping</h2>
-        <label class="check"><input id="snap-grid" type="checkbox" checked /> Snap to grid</label>
-        <label class="check"><input id="snap-endpoint" type="checkbox" checked /> Snap to endpoints</label>
-        <label class="check"><input id="snap-midpoint" type="checkbox" checked /> Snap to midpoints</label>
-      </section>
-
-      <section class="control-group">
-        <h2>Drawing</h2>
-        <label class="check"><input id="orth-lock" type="checkbox" checked /> Orthogonal lock</label>
-        <label>
-          Line length
-          <div class="inline">
-            <input id="line-length" type="number" min="0" step="0.01" placeholder="Type length" />
-            <button id="apply-length" type="button">Apply</button>
-          </div>
-        </label>
-        <p class="hint">Click once to set start, move to set horizontal/vertical direction, then click again or type length directly on keyboard and press Enter.</p>
-      </section>
-
-      <section class="control-group">
-        <h2>Zoom</h2>
-        <div class="zoom-buttons">
-          <button id="zoom-out" type="button" aria-label="Zoom out">-</button>
-          <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+          </label>
+          <label class="field">
+            <span>Distance to target (ft)</span>
+            <input id="ref-dist" type="number" min="0.1" step="0.1" value="15" />
+          </label>
         </div>
-        <div class="zoom-status">
-          <button id="zoom-reset" type="button">Reset</button>
-          <p id="zoom-level">100%</p>
+        <p class="hint">Uses the same marker-height offset correction as the MATLAB script.</p>
+      </section>
+
+      <section class="field-group">
+        <h2>Point Order</h2>
+        <ol id="order-list-4pt">
+          <li>Top</li>
+          <li>Bottom</li>
+          <li>Left</li>
+          <li>Right</li>
+        </ol>
+        <ol id="order-list-9pt" class="hidden">
+          <li>1 to 5: Top to bottom on the vertical arm (includes center)</li>
+          <li>6 to 9: Left to right on the horizontal arm</li>
+          <li>Skip the center point during the horizontal pass</li>
+        </ol>
+      </section>
+
+      <section class="actions">
+        <button id="clear-points" type="button" class="secondary">Clear Points</button>
+        <button id="rectify" type="button" disabled>Rectify</button>
+        <button id="download" type="button" disabled class="secondary">Download PNG</button>
+      </section>
+
+      <section class="field-group">
+        <h2>Workflow</h2>
+        <ol id="workflow-steps" class="steps"></ol>
+      </section>
+
+      <section class="field-group">
+        <h2>CAD Tools (Rectified View)</h2>
+        <p class="hint">Post-calibration is mandatory: take 4 known-length calibration measurements first.</p>
+        <div class="row">
+          <label class="field">
+            <span>Expected calibration length (in)</span>
+            <input id="calibration-expected" type="number" min="0.1" step="0.1" value="6" />
+          </label>
+          <label class="field">
+            <span>Scale factor</span>
+            <input id="scale-factor" type="number" min="0.01" step="0.0001" value="1" />
+          </label>
         </div>
-        <p class="hint">Pinch trackpad over the canvas to zoom in or out.</p>
+        <div class="actions compact">
+          <button id="finish-polyline" type="button" class="secondary">Finish Polyline</button>
+          <button id="undo-cad" type="button" class="secondary">Undo Last</button>
+          <button id="clear-cad" type="button" class="secondary">Clear CAD</button>
+        </div>
+        <pre id="cad-readout" class="metrics small-metrics">(no measurements)</pre>
       </section>
 
-      <section class="control-group">
-        <h2>Status</h2>
-        <p id="status">Ready.</p>
+      <section class="field-group">
+        <h2>Metrics</h2>
+        <pre id="metrics" class="metrics">(none)</pre>
       </section>
-    </aside>
 
-    <section class="canvas-wrap">
-      <canvas id="sketch-canvas"></canvas>
+      <p id="status" class="status">Upload an image to begin.</p>
+    </section>
+
+    <section class="workspace">
+      <article>
+        <div class="article-head">
+          <h2 id="active-view-title">Source</h2>
+          <div id="cad-toolbar" class="cad-toolbar">
+            <button id="tool-calibration" type="button" class="secondary small tool-btn active" title="Calibration">Cal</button>
+            <button id="tool-distance" type="button" class="secondary small tool-btn" title="Aligned Distance">D</button>
+            <button id="tool-h-distance" type="button" class="secondary small tool-btn" title="Horizontal Distance">H</button>
+            <button id="tool-v-distance" type="button" class="secondary small tool-btn" title="Vertical Distance">V</button>
+            <button id="tool-angle" type="button" class="secondary small tool-btn" title="Angle">A</button>
+            <button id="tool-polyline" type="button" class="secondary small tool-btn" title="Polyline Length">PL</button>
+            <button id="snap-toggle" type="button" class="secondary small tool-btn active" title="Snap to Endpoints">SNAP</button>
+          </div>
+          <div class="zoom-tools">
+            <button id="toggle-view" type="button" class="secondary small">Show Rectified</button>
+            <span id="active-zoom-level">100%</span>
+            <button id="reset-active-view" type="button" class="secondary small">Reset View</button>
+          </div>
+        </div>
+        <div id="image-viewport" class="canvas-viewport">
+          <canvas id="source-canvas" width="960" height="640"></canvas>
+          <canvas id="output-canvas" width="960" height="640" class="hidden"></canvas>
+        </div>
+      </article>
     </section>
   </main>
 
