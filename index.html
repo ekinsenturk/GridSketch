@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Scaled Sketch Grid</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <main class="app">
+    <aside class="panel">
+      <h1>Scaled Sketch</h1>
+
+      <section class="control-group">
+        <h2>Grid</h2>
+        <label>
+          Grid step
+          <div class="inline">
+            <input id="grid-step-value" type="number" min="0.01" step="0.01" value="1" />
+            <select id="grid-step-unit">
+              <option value="in">inch</option>
+              <option value="ft">feet</option>
+              <option value="cm">cm</option>
+              <option value="m" selected>m</option>
+            </select>
+          </div>
+        </label>
+
+        <label>
+          Grid spacing (px)
+          <input id="grid-spacing" type="number" min="8" max="120" step="1" value="30" />
+        </label>
+      </section>
+
+      <section class="control-group">
+        <h2>Snapping</h2>
+        <label class="check"><input id="snap-grid" type="checkbox" checked /> Snap to grid</label>
+        <label class="check"><input id="snap-endpoint" type="checkbox" checked /> Snap to endpoints</label>
+        <label class="check"><input id="snap-midpoint" type="checkbox" checked /> Snap to midpoints</label>
+      </section>
+
+      <section class="control-group">
+        <h2>Drawing</h2>
+        <label class="check"><input id="orth-lock" type="checkbox" checked /> Orthogonal lock</label>
+        <label>
+          Line length
+          <div class="inline">
+            <input id="line-length" type="number" min="0" step="0.01" placeholder="Type length" />
+            <button id="apply-length" type="button">Apply</button>
+          </div>
+        </label>
+        <p class="hint">Click once to set start, move to set horizontal/vertical direction, then click again or type length directly on keyboard and press Enter.</p>
+      </section>
+
+      <section class="control-group">
+        <h2>Zoom</h2>
+        <div class="zoom-buttons">
+          <button id="zoom-out" type="button" aria-label="Zoom out">-</button>
+          <button id="zoom-in" type="button" aria-label="Zoom in">+</button>
+        </div>
+        <div class="zoom-status">
+          <button id="zoom-reset" type="button">Reset</button>
+          <p id="zoom-level">100%</p>
+        </div>
+        <p class="hint">Pinch trackpad over the canvas to zoom in or out.</p>
+      </section>
+
+      <section class="control-group">
+        <h2>Status</h2>
+        <p id="status">Ready.</p>
+      </section>
+    </aside>
+
+    <section class="canvas-wrap">
+      <canvas id="sketch-canvas"></canvas>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>
