@@ -16,6 +16,7 @@ const statusEl = document.getElementById("status");
 const metricsEl = document.getElementById("metrics");
 const workflowStepsEl = document.getElementById("workflow-steps");
 const cadToolbar = document.getElementById("cad-toolbar");
+const panToggleButton = document.getElementById("pan-toggle");
 const toolButtons = {
   calibration: document.getElementById("tool-calibration"),
   distance: document.getElementById("tool-distance"),
@@ -23,6 +24,7 @@ const toolButtons = {
   "v-distance": document.getElementById("tool-v-distance"),
   angle: document.getElementById("tool-angle"),
   polyline: document.getElementById("tool-polyline"),
+  whitmore: document.getElementById("tool-whitmore"),
 };
 const calibrationExpectedInput = document.getElementById("calibration-expected");
 const scaleFactorInput = document.getElementById("scale-factor");
@@ -79,6 +81,15 @@ const state = {
     calibrationStats: null,
     calibrated: false,
     snapEnabled: true,
+  },
+  pan: {
+    enabled: false,
+    dragging: false,
+    startX: 0,
+    startY: 0,
+    startLeft: 0,
+    startTop: 0,
+    moved: false,
   },
 };
 
@@ -248,6 +259,10 @@ function updateCadToolButtonsUI() {
   for (const [tool, button] of Object.entries(toolButtons)) {
     button.classList.toggle("active", state.cad.tool === tool);
   }
+  panToggleButton.classList.toggle("active", state.pan.enabled);
+  const cursor = state.pan.enabled ? (state.pan.dragging ? "grabbing" : "grab") : "crosshair";
+  sourceCanvas.style.cursor = cursor;
+  outputCanvas.style.cursor = cursor;
 }
 
 function restartCalibrationProcedure() {
@@ -273,6 +288,49 @@ function restartCalibrationProcedure() {
 
 function updateSnapUI() {
   snapToggleButton.classList.toggle("active", state.cad.snapEnabled);
+}
+
+function togglePanMode() {
+  state.pan.enabled = !state.pan.enabled;
+  state.pan.dragging = false;
+  state.pan.moved = false;
+  updateCadToolButtonsUI();
+  setStatus(state.pan.enabled ? "PAN enabled. Drag on image to pan." : "PAN disabled.");
+}
+
+function beginPanDrag(event) {
+  if (!state.pan.enabled) {
+    return false;
+  }
+  state.pan.dragging = true;
+  state.pan.moved = false;
+  state.pan.startX = event.clientX;
+  state.pan.startY = event.clientY;
+  state.pan.startLeft = imageViewport.scrollLeft;
+  state.pan.startTop = imageViewport.scrollTop;
+  updateCadToolButtonsUI();
+  return true;
+}
+
+function handleGlobalMouseMove(event) {
+  if (!state.pan.dragging) {
+    return;
+  }
+  const dx = event.clientX - state.pan.startX;
+  const dy = event.clientY - state.pan.startY;
+  if (Math.abs(dx) + Math.abs(dy) > 2) {
+    state.pan.moved = true;
+  }
+  imageViewport.scrollLeft = state.pan.startLeft - dx;
+  imageViewport.scrollTop = state.pan.startTop - dy;
+}
+
+function endPanDrag() {
+  if (!state.pan.dragging) {
+    return;
+  }
+  state.pan.dragging = false;
+  updateCadToolButtonsUI();
 }
 
 function getZoomContext(kind) {
@@ -990,6 +1048,9 @@ function makeAnnotation(type, points) {
 }
 
 function annotationLabel(annotation) {
+  if (annotation.type === "whitmore-helper") {
+    return "";
+  }
   if (annotation.type === "angle") {
     return `${annotation.raw.toFixed(2)} deg`;
   }
@@ -1057,6 +1118,42 @@ function getLabelOffset(annotation) {
 
 function drawAnnotation(annotation, index) {
   annotation.labelBox = null;
+  if (annotation.type === "whitmore-helper") {
+    const lines = annotation.lines || [];
+    outputCtx.save();
+    outputCtx.strokeStyle = "#88d8ff";
+    outputCtx.fillStyle = "#88d8ff";
+    outputCtx.lineWidth = 1.2;
+    outputCtx.setLineDash([4, 4]);
+    for (const line of lines) {
+      const a = worldToRectifiedCanvas(line.a.x, line.a.y);
+      const b = worldToRectifiedCanvas(line.b.x, line.b.y);
+      if (!a || !b) {
+        continue;
+      }
+      outputCtx.beginPath();
+      outputCtx.moveTo(a.x, a.y);
+      outputCtx.lineTo(b.x, b.y);
+      outputCtx.stroke();
+    }
+    outputCtx.setLineDash([]);
+    const p5 = worldToRectifiedCanvas(annotation.points[4].x, annotation.points[4].y);
+    const p6 = worldToRectifiedCanvas(annotation.points[5].x, annotation.points[5].y);
+    if (p5) {
+      outputCtx.beginPath();
+      outputCtx.arc(p5.x, p5.y, 4, 0, Math.PI * 2);
+      outputCtx.stroke();
+      outputCtx.fillText("5", p5.x + 6, p5.y - 6);
+    }
+    if (p6) {
+      outputCtx.beginPath();
+      outputCtx.arc(p6.x, p6.y, 4, 0, Math.PI * 2);
+      outputCtx.stroke();
+      outputCtx.fillText("6", p6.x + 6, p6.y - 6);
+    }
+    outputCtx.restore();
+    return;
+  }
   if (annotation.type === "calibration" && state.cad.calibrated) {
     return;
   }
@@ -1230,10 +1327,75 @@ function expectedPointsForTool(tool) {
   if (tool === "angle") {
     return 3;
   }
+  if (tool === "whitmore") {
+    return 4;
+  }
   if (tool === "polyline") {
     return Infinity;
   }
   return 2;
+}
+
+function rotateVector(v, deg) {
+  const r = (deg * Math.PI) / 180;
+  const c = Math.cos(r);
+  const s = Math.sin(r);
+  return { x: v.x * c - v.y * s, y: v.x * s + v.y * c };
+}
+
+function normalizeVector(v) {
+  const n = Math.hypot(v.x, v.y);
+  if (n < 1e-9) {
+    throw new Error("Whitmore construction has degenerate input points.");
+  }
+  return { x: v.x / n, y: v.y / n };
+}
+
+function cross2(a, b) {
+  return a.x * b.y - a.y * b.x;
+}
+
+function lineIntersection(p, r, q, s) {
+  const den = cross2(r, s);
+  if (Math.abs(den) < 1e-9) {
+    throw new Error("Whitmore lines are nearly parallel; re-pick points.");
+  }
+  const qp = { x: q.x - p.x, y: q.y - p.y };
+  const t = cross2(qp, s) / den;
+  return { x: p.x + t * r.x, y: p.y + t * r.y };
+}
+
+function buildWhitmoreAnnotations(points) {
+  const [p1, p2, p3, p4] = points;
+  const dirA = normalizeVector({ x: p3.x - p1.x, y: p3.y - p1.y });
+  const dirB = normalizeVector({ x: p4.x - p2.x, y: p4.y - p2.y });
+  const dirH = normalizeVector({ x: p4.x - p3.x, y: p4.y - p3.y });
+  const dirC = rotateVector(dirA, -30);
+  const dirD = rotateVector(dirB, 30);
+
+  const p5 = lineIntersection(p1, dirC, p3, dirH);
+  const p6 = lineIntersection(p2, dirD, p3, dirH);
+
+  const helper = {
+    type: "whitmore-helper",
+    points: [p1, p2, p3, p4, p5, p6],
+    lines: [
+      { a: p1, b: p3, name: "A" },
+      { a: p2, b: p4, name: "B" },
+      { a: p3, b: p4, name: "H" },
+      { a: p1, b: p5, name: "C" },
+      { a: p2, b: p6, name: "D" },
+    ],
+  };
+
+  const seg1 = { type: "distance", points: [p1, p5], source: "whitmore" };
+  const seg2 = { type: "distance", points: [p2, p6], source: "whitmore" };
+  const seg3 = { type: "distance", points: [p5, p6], source: "whitmore" };
+  seg1.raw = distanceInches(seg1.points[0], seg1.points[1]);
+  seg2.raw = distanceInches(seg2.points[0], seg2.points[1]);
+  seg3.raw = distanceInches(seg3.points[0], seg3.points[1]);
+
+  return { helper, segments: [seg1, seg2, seg3] };
 }
 
 function getCadSnapCandidatesCanvas() {
@@ -1303,6 +1465,9 @@ function getCanvasPoint(event, canvas) {
 }
 
 function handleCanvasClick(event) {
+  if (state.pan.enabled) {
+    return;
+  }
   if (state.activeView !== "source") {
     setStatus("Switch to Source view to pick control points.");
     return;
@@ -1351,6 +1516,30 @@ function commitCadAnnotationIfReady() {
 
   const needed = expectedPointsForTool(tool);
   if (state.cad.pending.length < needed) {
+    return;
+  }
+  if (tool === "whitmore") {
+    try {
+      const result = buildWhitmoreAnnotations(state.cad.pending.slice(0, 4));
+      state.cad.annotations.push(result.helper);
+      for (const seg of result.segments) {
+        state.cad.annotations.push(seg);
+      }
+      state.cad.pending = [];
+      state.cad.cursorCanvasPoint = null;
+      state.cad.cursorSnapped = false;
+      renderRectifiedWithCadOverlay();
+      setCadReadout();
+      updateButtons();
+      updateWorkflowInstructions();
+      setStatus("Whitmore generated. Segments 1-5, 2-6, and 5-6 added.");
+    } catch (error) {
+      state.cad.pending = [];
+      state.cad.cursorCanvasPoint = null;
+      state.cad.cursorSnapped = false;
+      renderRectifiedWithCadOverlay();
+      setStatus(error.message);
+    }
     return;
   }
   const annotation = makeAnnotation(tool, state.cad.pending.slice(0, needed));
@@ -1415,6 +1604,9 @@ function finishPolyline() {
 }
 
 function handleOutputCanvasClick(event) {
+  if (state.pan.enabled) {
+    return;
+  }
   if (state.cad.suppressNextClick) {
     state.cad.suppressNextClick = false;
     return;
@@ -1441,6 +1633,9 @@ function handleOutputCanvasClick(event) {
   state.cad.cursorCanvasPoint = canvasPoint;
   state.cad.cursorSnapped = snapResult.snapped;
   state.cad.pending.push(worldPoint);
+  if (state.cad.tool === "whitmore" && state.cad.pending.length < 4) {
+    setStatus(`Whitmore: point ${state.cad.pending.length}/4 set. Continue selecting points 1-4.`);
+  }
   if (state.cad.tool === "polyline") {
     renderRectifiedWithCadOverlay();
     setCadReadout();
@@ -1451,6 +1646,9 @@ function handleOutputCanvasClick(event) {
 }
 
 function handleOutputCanvasMove(event) {
+  if (state.pan.dragging) {
+    return;
+  }
   if (state.activeView !== "rectified" || outputCanvas.dataset.ready !== "true") {
     return;
   }
@@ -1491,6 +1689,9 @@ function handleOutputCanvasLeave() {
 }
 
 function handleOutputCanvasMouseDown(event) {
+  if (beginPanDrag(event)) {
+    return;
+  }
   if (state.activeView !== "rectified" || outputCanvas.dataset.ready !== "true") {
     return;
   }
@@ -1517,6 +1718,10 @@ function handleOutputCanvasMouseDown(event) {
 function handleOutputCanvasMouseUp() {
   state.cad.dragAnnotationIndex = null;
   state.cad.dragLabelDelta = null;
+}
+
+function handleSourceCanvasMouseDown(event) {
+  beginPanDrag(event);
 }
 
 function setCadTool(tool) {
@@ -1905,14 +2110,21 @@ resetActiveViewButton.addEventListener("click", () => resetView(getActiveViewKin
 toggleViewButton.addEventListener("click", toggleActiveView);
 sourceCanvas.addEventListener("click", handleCanvasClick);
 outputCanvas.addEventListener("click", handleOutputCanvasClick);
+sourceCanvas.addEventListener("mousedown", handleSourceCanvasMouseDown);
 outputCanvas.addEventListener("mousedown", handleOutputCanvasMouseDown);
 outputCanvas.addEventListener("mouseup", handleOutputCanvasMouseUp);
 outputCanvas.addEventListener("mousemove", handleOutputCanvasMove);
 outputCanvas.addEventListener("mouseleave", handleOutputCanvasLeave);
+window.addEventListener("mousemove", handleGlobalMouseMove);
 window.addEventListener("mouseup", handleOutputCanvasMouseUp);
+window.addEventListener("mouseup", endPanDrag);
 cadToolbar.addEventListener("click", (event) => {
   const button = event.target.closest(".tool-btn");
   if (!button) {
+    return;
+  }
+  if (button === panToggleButton) {
+    togglePanMode();
     return;
   }
   if (button === snapToggleButton) {
